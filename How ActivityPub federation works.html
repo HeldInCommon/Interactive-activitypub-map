@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How ActivityPub federation works</title>
+<meta name="claude:search" content="An interactive network diagram explaining ActivityPub federation, the protocol behind the fediverse. Nine servers with their users are drawn as a graph; clicking a server shows its local timeline and clicking a user traces delivery paths to the accounts they follow and shows their home feed. Feeds are made of sample dataset posts with author, date, time, entry count and licence. Similar to a Mastodon network map or fediverse explainer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, clear technical explainer.
+   IDEA: a transit-style network map of servers, where posts travel along routes.
+   PICTURE: the federation graph itself, large, with live delivery paths.
+   COLOUR and TYPE: white / deep ink ground, one hue per server, coral for the traced route; Space Grotesk + Inter.
+   LAYOUT: diagram left, feed panel right; stacks under 900px. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#14171c,#e9ecf1);--mute:light-dark(#5d6573,#9aa3b2);--line:light-dark(#d6dbe3,#2a3140);--panel:light-dark(#f4f6f9,#161b23);--card:light-dark(#ffffff,#1d232d);--acc:#ff5a36;--peer:light-dark(#8a93a3,#6b7486)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;line-height:1.1;margin:0}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+button{font:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header.band{padding-bottom:12px}
+header h1{font-size:clamp(28px,4vw,44px);text-wrap:balance}
+header p{max-width:68ch;color:var(--mute);margin:10px 0 0}
+.sample{font-size:13px;color:var(--mute)}
+</style>
+<header class="band">
+  <h1>How ActivityPub federation works</h1>
+  <p>Independent servers each host their own users. When someone follows an account on another server, the two servers become peers and posts are pushed from the author's outbox to the follower's inbox. Click a server to see its local timeline, or a user to trace the routes their home feed arrives by.</p>
+</header>
+
+<style>
+.app{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,400px);gap:20px;padding-top:0;align-items:start}
+@media(max-width:900px){.app{grid-template-columns:minmax(0,1fr)}}
+.stage{position:relative;background:var(--panel);border-radius:16px;padding:8px}
+.stage svg{display:block;width:100%;height:auto;aspect-ratio:1/1;max-height:82vh;margin:auto;touch-action:manipulation}
+.tools{position:absolute;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;pointer-events:none}
+.tools>*{pointer-events:auto}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mute);background:var(--card);padding:6px 12px;border-radius:999px}
+.legend i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px;border-radius:2px}
+.reset{min-height:36px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:14px}
+svg .edge{stroke:var(--peer);stroke-width:2;opacity:.55;transition:opacity .2s,stroke .2s}
+svg .spoke{stroke:var(--line);stroke-width:1.5;transition:opacity .2s}
+svg .node circle.body{stroke:var(--bg);stroke-width:4}
+svg .node text{font:600 17px "Space Grotesk",sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:5px;stroke-linejoin:round;text-anchor:middle}
+svg .node .halo{fill:none;stroke:var(--acc);stroke-width:4;opacity:0}
+svg .user circle{stroke:var(--bg);stroke-width:2.5}
+svg .user text.ini{font:600 10px Inter,sans-serif;fill:#fff;text-anchor:middle;dominant-baseline:central;pointer-events:none}
+svg .user text.lbl{font:500 14px Inter,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:4px;opacity:0;pointer-events:none}
+svg .node,svg .user{cursor:pointer;transition:opacity .2s}
+svg .user .ring{fill:none;stroke:var(--acc);stroke-width:3;opacity:0}
+svg.focus .node,svg.focus .user,svg.focus .spoke{opacity:.18}
+svg.focus .edge{opacity:.12}
+svg.focus .on{opacity:1}
+svg .edge.on{stroke:var(--ink);opacity:.75}
+svg .node.sel .halo,svg .user.sel .ring{opacity:1}
+svg .user.on text.lbl{opacity:1}
+svg .route{fill:none;stroke:var(--acc);stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:10 8;animation:flow 1.1s linear infinite}
+svg .route.local{stroke-dasharray:3 6}
+@keyframes flow{to{stroke-dashoffset:-36}}
+</style>
+<main class="band app">
+  <div class="stage">
+    <div class="tools">
+      <div class="legend"><span><i style="background:var(--peer)"></i>Server peering</span><span><i style="background:var(--acc)"></i>Delivery route</span></div>
+      <button class="reset" id="reset" type="button">Reset view</button>
+    </div>
+    <svg id="map" viewBox="0 0 1000 1000" role="img" aria-label="Network of nine ActivityPub servers and their users"></svg>
+  </div>
+
+<style>
+.panel{background:var(--panel);border-radius:16px;padding:20px;position:sticky;top:16px;max-height:calc(100vh - 32px);display:flex;flex-direction:column}
+@media(max-width:900px){.panel{position:static;max-height:none}}
+.panel h2{font-size:24px}
+.panel .sub{color:var(--mute);font-size:14px;margin:6px 0 12px}
+.stats{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.stats span{background:var(--card);border-radius:999px;padding:4px 12px;font-size:13px;white-space:nowrap}
+.stats b{font-family:"Space Grotesk",sans-serif}
+.feed{overflow-y:auto;display:grid;gap:10px;padding-right:4px;flex:1}
+.post{background:var(--card);border-radius:12px;padding:14px 14px 12px;border-left:4px solid var(--c)}
+.post .who{display:flex;align-items:center;gap:8px;font-size:14px;flex-wrap:wrap}
+.av{width:28px;height:28px;border-radius:50%;background:var(--c);color:#fff;display:grid;place-items:center;font-size:11px;font-weight:600;flex:none}
+.who .srv{color:var(--mute)}
+.when{margin-left:auto;color:var(--mute);font-size:13px;white-space:nowrap}
+.post h3{font:600 16px/1.3 Inter,sans-serif;margin:8px 0 8px}
+.post dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:0;font-size:14px}
+.post dt{color:var(--mute)}.post dd{margin:0}
+.via{margin:10px 0 0;font-size:13px;color:var(--mute);border-top:1px dashed var(--line);padding-top:8px}
+.via b{color:var(--acc);font-weight:600}
+.empty{color:var(--mute);font-size:15px}
+.empty ol{padding-left:20px;margin:12px 0 0}.empty li{margin-bottom:8px}
+</style>
+  <aside class="panel" aria-live="polite">
+    <h2 id="pTitle">Nothing selected</h2>
+    <p class="sub" id="pSub">Pick a server or a user on the map.</p>
+    <div class="stats" id="pStats"></div>
+    <div class="feed" id="feed"></div>
+  </aside>
+</main>
+
+<style>
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px;padding-top:0}
+.steps div{border-top:3px solid var(--ink);padding-top:12px}
+.steps h3{font-size:19px;margin-bottom:6px}
+.steps p{margin:0;color:var(--mute);font-size:15px}
+</style>
+<section class="band steps">
+  <div><h3>1. Publish to the outbox</h3><p>A user posts. Their home server wraps it in a <code>Create</code> activity and stores it in the user's outbox.</p></div>
+  <div><h3>2. Push to follower inboxes</h3><p>The server looks up who follows the author and sends one signed HTTP POST to each follower's server inbox, not one per follower.</p></div>
+  <div><h3>3. Assemble the home feed</h3><p>Each receiving server files the activity in its users' home timelines. Your feed is posts collected from every server you follow people on.</p></div>
+  <p class="sample" style="grid-column:1/-1;margin:0">Servers, users and datasets are randomly generated sample data.</p>
+</section>
+
+<script>
+{
+const NS='http://www.w3.org/2000/svg';
+let seed=20261210;
+const rnd=()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const ri=(a,b)=>a+Math.floor(rnd()*(b-a+1));
+const pick=a=>a[Math.floor(rnd()*a.length)];
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const SERVERS=['harbour.social','fieldnotes.net','kelp.town','openlab.space','datahive.org','lumen.zone','tidepool.xyz','orbit.camp','quarry.club'];
+const HUES=['#2f6fe4','#d9479a','#0f9d8a','#e08a00','#7a5af5','#c0392b','#1d9bd1','#5b7c2a','#8e5b3e'];
+const NAMES=shuffle(['ada','bao','cyrus','dana','emeka','fern','gus','hana','ines','joss','kai','lena','milo','nadia','otto','priya','quinn','rosa','sami','tova','umar','vera','wes','xin','yara','zed','aoife','bruno','cleo','dev','elsa','finn','greta','hugo','iris','jude','kofi','lara','mats','nell','omar','pia','raf','sana','theo','uma','vik','wren','yusuf','zoe','arlo','bea','cal','dido','eli','fay','gil','hal','ivo','juno','kit','liv']);
+const SUBJECTS=['River temperature readings','Street tree census','Bike counter totals','Air quality (PM2.5)','Seabird nest survey','Library loan records','Bus punctuality log','Rainfall gauge series','Beehive weight sensor','Urban noise levels','Rooftop solar output','High street footfall','Moth trap catches','Tide height observations','Allotment harvest yields','Public toilet locations','Pothole reports','Wildflower verge survey'];
+const SUFFIX=['weekly','2026','cleaned','v2','raw export','monthly','sample'];
+const LICENSES=['CC-BY-4.0','CC0-1.0','ODbL-1.0','CC-BY-SA-4.0','OGL-UK-3.0','PDDL-1.0'];
+const FORMATS=['CSV','JSON','Parquet','GeoJSON','XLSX'];
+
+// Server peering graph: each server peers with 4–6 others
+let adj;
+for(;;){
+  adj=SERVERS.map(()=>new Set());
+  const target=SERVERS.map(()=>ri(4,6));
+  const link=(a,b)=>{adj[a].add(b);adj[b].add(a)};
+  SERVERS.forEach((_,i)=>link(i,(i+1)%9));
+  for(let k=0;k<600;k++){const a=ri(0,8),b=ri(0,8);if(a!==b&&!adj[a].has(b)&&adj[a].size<target[a]&&adj[b].size<target[b])link(a,b)}
+  if(adj.every(s=>s.size>=4&&s.size<=6))break;
+}
+
+// Geometry
+const C=500,R=285;
+const nodes=SERVERS.map((name,i)=>{const a=-Math.PI/2+i*2*Math.PI/9;return{id:i,name,a,x:C+R*Math.cos(a),y:C+R*Math.sin(a),c:HUES[i],users:[]}});
+const users=[];let ni=0;
+nodes.forEach(n=>{
+  const k=ri(4,8),spread=Math.min(2.6,(k-1)*0.42);
+  for(let j=0;j<k;j++){
+    const a=n.a+(k>1?-spread/2+spread*j/(k-1):0),d=j%2?118:96;
+    const u={id:users.length,name:NAMES[ni++],node:n.id,x:n.x+d*Math.cos(a),y:n.y+d*Math.sin(a),a,follows:[],followers:[],posts:[]};
+    n.users.push(u.id);users.push(u);
+  }
+});
+// Follows: own server or peered servers
+users.forEach(u=>{
+  const cand=users.filter(v=>v.id!==u.id&&(v.node===u.node||adj[u.node].has(v.node)));
+  shuffle(cand).slice(0,ri(3,6)).forEach(v=>{u.follows.push(v.id);v.followers.push(u.id)});
+});
+// Dataset posts
+const today=new Date();today.setHours(0,0,0,0);
+users.forEach(u=>{
+  for(let k=ri(2,4);k>0;k--){
+    const d=new Date(today);d.setDate(d.getDate()-ri(0,45));d.setHours(ri(6,22),ri(0,59));
+    u.posts.push({author:u.id,title:`${pick(SUBJECTS)} (${pick(SUFFIX)})`,when:d,entries:ri(120,250000),license:pick(LICENSES),format:pick(FORMATS)});
+  }
+});
+
+// Draw
+const svg=document.getElementById('map');
+const el=(tag,attrs,parent)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);parent&&parent.appendChild(e);return e};
+const gEdges=el('g',{},svg),gSpokes=el('g',{},svg),gRoutes=el('g',{},svg),gUsers=el('g',{},svg),gNodes=el('g',{},svg);
+const edgeEls={};
+nodes.forEach(a=>adj[a.id].forEach(b=>{if(b>a.id){const n=nodes[b];edgeEls[a.id+'-'+b]=el('line',{class:'edge',x1:a.x,y1:a.y,x2:n.x,y2:n.y},gEdges)}}));
+const edgeEl=(a,b)=>edgeEls[Math.min(a,b)+'-'+Math.max(a,b)];
+const spokeEls=users.map(u=>{const n=nodes[u.node];return el('line',{class:'spoke',x1:n.x,y1:n.y,x2:u.x,y2:u.y},gSpokes)});
+const userEls=users.map(u=>{
+  const g=el('g',{class:'user',tabindex:0,role:'button','aria-label':`@${u.name}@${SERVERS[u.node]}`},gUsers);
+  el('title',{},g).textContent=`@${u.name}@${SERVERS[u.node]}`;
+  el('circle',{class:'ring',cx:u.x,cy:u.y,r:21},g);
+  el('circle',{cx:u.x,cy:u.y,r:15,fill:nodes[u.node].c},g);
+  el('text',{class:'ini',x:u.x,y:u.y},g).textContent=u.name.slice(0,2).toUpperCase();
+  const cos=Math.cos(u.a),lx=u.x+cos*24,ly=u.y+Math.sin(u.a)*24+5;
+  el('text',{class:'lbl',x:lx,y:ly,'text-anchor':Math.abs(cos)<.3?'middle':cos>0?'start':'end'},g).textContent='@'+u.name;
+  g.addEventListener('click',e=>{e.stopPropagation();selectUser(u.id)});
+  return g;
+});
+const nodeEls=nodes.map(n=>{
+  const g=el('g',{class:'node',tabindex:0,role:'button','aria-label':`Server ${n.name}`},gNodes);
+  el('title',{},g).textContent=n.name;
+  el('circle',{class:'halo',cx:n.x,cy:n.y,r:44},g);
+  el('circle',{class:'body',cx:n.x,cy:n.y,r:34,fill:n.c},g);
+  el('path',{d:`M${n.x-12} ${n.y-9}h24M${n.x-12} ${n.y}h24M${n.x-12} ${n.y+9}h24`,stroke:'#fff','stroke-width':3.5,'stroke-linecap':'round'},g);
+  const below=n.y<C-50;
+  el('text',{x:n.x,y:below?n.y+58:n.y-46},g).textContent=n.name;
+  g.addEventListener('click',e=>{e.stopPropagation();selectNode(n.id)});
+  return g;
+});
+[...userEls,...nodeEls].forEach(g=>g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();g.dispatchEvent(new MouseEvent('click'))}}));
+
+// Panel
+const $=id=>document.getElementById(id);
+const fmtDate=d=>d.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
+const fmtTime=d=>d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+const handle=u=>`@${u.name}@${SERVERS[u.node]}`;
+const postHTML=(p,via)=>{const u=users[p.author],c=nodes[u.node].c;return `<article class="post" style="--c:${c}">
+<div class="who"><span class="av">${esc(u.name.slice(0,2).toUpperCase())}</span><span><b>@${esc(u.name)}</b><span class="srv">@${esc(SERVERS[u.node])}</span></span><span class="when">${fmtDate(p.when)} · ${fmtTime(p.when)}</span></div>
+<h3>${esc(p.title)}</h3>
+<dl><dt>Entries</dt><dd>${p.entries.toLocaleString('en-GB')} rows · ${esc(p.format)}</dd><dt>Licence</dt><dd>${esc(p.license)}</dd></dl>
+<p class="via">${via}</p></article>`};
+const setPanel=(t,s,stats,html)=>{$('pTitle').textContent=t;$('pSub').textContent=s;$('pStats').innerHTML=stats.map(([n,l])=>`<span><b>${n}</b> ${l}</span>`).join('');$('feed').innerHTML=html;$('feed').scrollTop=0};
+
+function clear(){
+  svg.classList.remove('focus');
+  svg.querySelectorAll('.on,.sel').forEach(e=>e.classList.remove('on','sel'));
+  gRoutes.innerHTML='';
+}
+function reset(){
+  clear();
+  setPanel('Nothing selected','Pick a server or a user on the map.',[[9,'servers'],[users.length,'users']],
+  `<div class="empty">Try this:<ol><li>Click a <b>server</b> (large circle) to see its local timeline: every dataset its own users have published.</li><li>Click a <b>user</b> (small circle) to see their home feed, collected from everyone they follow, and the routes each post travels.</li><li>Click empty space or Reset view to start again.</li></ol></div>`);
+}
+function selectNode(id){
+  clear();svg.classList.add('focus');
+  const n=nodes[id];
+  nodeEls[id].classList.add('on','sel');
+  n.users.forEach(u=>{userEls[u].classList.add('on');spokeEls[u].classList.add('on')});
+  adj[id].forEach(b=>{edgeEl(id,b).classList.add('on');nodeEls[b].classList.add('on')});
+  const posts=n.users.flatMap(u=>users[u].posts).sort((a,b)=>b.when-a.when);
+  setPanel(n.name,`Local timeline: datasets published by this server's ${n.users.length} users.`,
+    [[n.users.length,'users'],[adj[id].size,'peer servers'],[posts.length,'posts']],
+    posts.map(p=>{const u=users[p.author];const remote=new Set(u.followers.map(f=>users[f].node).filter(s=>s!==u.node));
+      const via=remote.size?`Stored in outbox, then pushed to <b>${remote.size}</b> follower server${remote.size>1?'s':''}: ${[...remote].map(s=>esc(SERVERS[s])).join(', ')}`:'Stored in outbox; only local followers, so no federation needed';
+      return postHTML(p,via)}).join(''));
+}
+function selectUser(id){
+  clear();svg.classList.add('focus');
+  const u=users[id],home=nodes[u.node];
+  userEls[id].classList.add('on','sel');spokeEls[id].classList.add('on');nodeEls[u.node].classList.add('on');
+  const servers=new Set([u.node]);
+  u.follows.forEach(fid=>{
+    const v=users[fid],vn=nodes[v.node];
+    userEls[fid].classList.add('on');spokeEls[fid].classList.add('on');nodeEls[v.node].classList.add('on');servers.add(v.node);
+    const pts=v.node===u.node?[v,home,u]:[v,vn,home,u];
+    if(v.node!==u.node)edgeEl(u.node,v.node).classList.add('on');
+    el('polyline',{class:'route'+(v.node===u.node?' local':''),points:pts.map(p=>p.x.toFixed(1)+','+p.y.toFixed(1)).join(' ')},gRoutes);
+  });
+  const posts=u.follows.flatMap(f=>users[f].posts).sort((a,b)=>b.when-a.when);
+  setPanel(handle(u),`Home feed: datasets from the ${u.follows.length} accounts this user follows, collected into their inbox on ${home.name}.`,
+    [[u.follows.length,'following'],[servers.size,'servers involved'],[posts.length,'posts']],
+    posts.map(p=>{const a=users[p.author];
+      const via=a.node===u.node?`Local delivery within <b>${esc(home.name)}</b>, no federation needed`:`Federated: <b>${esc(SERVERS[a.node])}</b> outbox → <b>${esc(home.name)}</b> inbox`;
+      return postHTML(p,via)}).join('')||'<p class="empty">This user doesn\'t follow anyone yet.</p>');
+}
+svg.addEventListener('click',reset);
+$('reset').addEventListener('click',reset);
+reset();
+}
+</script>
+</body>
+</html>
